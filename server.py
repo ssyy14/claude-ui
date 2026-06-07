@@ -128,13 +128,46 @@ def delete_session(sid):
 
 # ===== CLI Bridge =====
 
+def find_claude():
+    """Find the claude CLI binary. Returns full path or 'claude' as fallback."""
+    home = os.path.expanduser("~")
+    # Workbuddy / node versioned install — prefer .exe directly
+    for d in sorted(Path(home, ".workbuddy/binaries/node/versions").glob("*"), reverse=True):
+        exe = d / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+        if exe.is_file():
+            return str(exe)
+    # Fallback: .cmd wrapper
+    for d in sorted(Path(home, ".workbuddy/binaries/node/versions").glob("*"), reverse=True):
+        cmd = d / "claude.cmd"
+        if cmd.is_file():
+            return str(cmd)
+    # Check PATH
+    found = shutil.which("claude")
+    if found:
+        return found
+    return "claude"
+
+
+CLAUDE_BIN = find_claude()
+
+
 def run_claude(message, on_line):
     """Spawn claude --print and call on_line for each JSON line."""
-    cmd = ["claude", "--print", message, "--output-format", "stream-json"]
+    cmd = [CLAUDE_BIN, "--print", "-", "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions"]
     proc = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", errors="replace",
+        cwd=os.path.expanduser("~"),
     )
+    proc.stdin.write(message)
+    proc.stdin.close()
+
+    # Drain stderr in a thread to prevent pipe buffer deadlock
+    def drain_stderr():
+        for _ in proc.stderr:
+            pass
+    threading.Thread(target=drain_stderr, daemon=True).start()
+
     for line in proc.stdout:
         line = line.strip()
         if line:
@@ -264,9 +297,11 @@ def main():
                             event = json.loads(line)
                             event_type = event.get("type", "")
                             if event_type == "assistant":
-                                text = event.get("message", {}).get("content", [{}])[0].get("text", "")
-                                full_response += text
-                                ws_send(conn, json.dumps({"type": "token", "text": text}))
+                                for block in event.get("message", {}).get("content", []):
+                                    if block.get("type") == "text":
+                                        text = block.get("text", "")
+                                        full_response += text
+                                        ws_send(conn, json.dumps({"type": "token", "text": text}))
                             elif event_type == "result":
                                 ws_send(conn, json.dumps({"type": "done"}))
                         except Exception:
@@ -279,6 +314,7 @@ def main():
                     if full_response:
                         session["messages"].append({"role": "assistant", "content": full_response, "time": time.strftime("%Y-%m-%dT%H:%M:%S")})
                     save_session(session)
+                    ws_send(conn, json.dumps({"type": "messages", "messages": session["messages"]}))
                     ws_send(conn, json.dumps({"type": "sessions_updated", "sessions": list_sessions()}))
 
         except Exception:

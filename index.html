@@ -239,7 +239,7 @@ function connect() {
     const msg = JSON.parse(e.data);
     if (msg.type === "sessions_updated") { sessions = msg.sessions; renderSessions(); }
     else if (msg.type === "session_loaded") { currentSession = msg.session; sessions = msg.sessions; renderSessions(); renderMessages(); }
-    else if (msg.type === "messages") { renderMessages(); }
+    else if (msg.type === "messages") { lastAssistantEl = null; renderMessages(); }
     else if (msg.type === "token") { appendToken(msg.text); }
     else if (msg.type === "done") { waiting = false; updateSendButton(); }
   };
