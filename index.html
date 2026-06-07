@@ -224,5 +224,109 @@ function bgLoop() {
 }
 requestAnimationFrame(bgLoop);
 </script>
+
+<script>
+// ===== Chat Logic =====
+let ws;
+let currentSession = null;
+let sessions = [];
+let waiting = false;
+
+function connect() {
+  ws = new WebSocket(`ws://127.0.0.1:${WS_PORT}`);
+  ws.onopen = () => { ws.send(JSON.stringify({type:"list_sessions"})); };
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === "sessions_updated") { sessions = msg.sessions; renderSessions(); }
+    else if (msg.type === "session_loaded") { currentSession = msg.session; sessions = msg.sessions; renderSessions(); renderMessages(); }
+    else if (msg.type === "messages") { renderMessages(); }
+    else if (msg.type === "token") { appendToken(msg.text); }
+    else if (msg.type === "done") { waiting = false; updateSendButton(); }
+  };
+  ws.onclose = () => { setTimeout(connect, 2000); };
+}
+connect();
+
+function renderSessions() {
+  const list = document.getElementById('session-list');
+  list.innerHTML = sessions.map(s =>
+    `<div class="session-item${currentSession&&s.id===currentSession.id?' active':''}" onclick="switchSession('${s.id}')">
+      <span>${escHtml(s.title||'New Chat')}</span>
+      <button class="del-btn" onclick="event.stopPropagation();deleteSession('${s.id}')">×</button>
+    </div>`
+  ).join('');
+}
+
+function renderMessages() {
+  const el = document.getElementById('messages');
+  if (!currentSession) { el.innerHTML = '<div class="msg system">Start a new chat</div>'; return; }
+  el.innerHTML = currentSession.messages.map(m =>
+    `<div class="msg ${m.role}">${formatContent(m.content)}</div>`
+  ).join('');
+  el.scrollTop = el.scrollHeight;
+}
+
+let lastAssistantEl = null;
+function appendToken(text) {
+  const el = document.getElementById('messages');
+  if (!lastAssistantEl || lastAssistantEl.dataset.done) {
+    lastAssistantEl = document.createElement('div');
+    lastAssistantEl.className = 'msg assistant';
+    lastAssistantEl.textContent = '';
+    el.appendChild(lastAssistantEl);
+  }
+  lastAssistantEl.textContent += text;
+  lastAssistantEl.dataset.done = '0';
+  el.scrollTop = el.scrollHeight;
+}
+
+function sendMessage() {
+  if (waiting || !ws || ws.readyState!==1) return;
+  const input = document.getElementById('input');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  waiting = true;
+  lastAssistantEl = null;
+  updateSendButton();
+  ws.send(JSON.stringify({type:"send", message:text}));
+}
+
+function newSession() {
+  if (!ws||ws.readyState!==1) return;
+  lastAssistantEl = null;
+  ws.send(JSON.stringify({type:"new_session"}));
+}
+
+function switchSession(id) {
+  if (!ws||ws.readyState!==1) return;
+  lastAssistantEl = null;
+  ws.send(JSON.stringify({type:"switch_session", id}));
+}
+
+function deleteSession(id) {
+  if (!ws||ws.readyState!==1) return;
+  ws.send(JSON.stringify({type:"delete_session", id}));
+}
+
+function updateSendButton() {
+  document.getElementById('send-btn').disabled = waiting;
+}
+
+function escHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function formatContent(c) {
+  return escHtml(c).replace(/```(\w*)\n?([\s\S]*?)```/g, '<pre><code>$2</code></pre>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
+// Input keyboard
+document.getElementById('input').addEventListener('keydown', e => {
+  if (e.key==='Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+  if (e.key==='n' && e.ctrlKey) { e.preventDefault(); newSession(); }
+});
+document.addEventListener('keydown', e => {
+  if (e.key==='Escape') window.close();
+});
+</script>
 </body>
 </html>
