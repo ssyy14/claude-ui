@@ -1,0 +1,1 @@
+# No extra deps needed — uses Python stdlib only
